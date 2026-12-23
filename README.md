@@ -140,7 +140,25 @@ make image PROFILE=jdcloud_re-ss-01 \
 ```
 > 注意：官方 ImageBuilder **无法集成 NSS**（NSS 是社区内核补丁+固件 blob，不在官方源码树），NSS 只能走 §10 的社区构建/CI。
 
-## 10. NSS 硬件加速固件（社区构建，可选）
+## 10. GitHub Actions 自动构建（CI）
+
+仓库内置工作流 `.github/workflows/build-firmware.yml`，用最新 OpenWrt snapshot 自动构建固件（配方与 §9 完全一致）：
+
+| 触发方式 | 结果 |
+|---|---|
+| push 到 `main` | 构建 → **Artifacts**（Actions 页面下载，保留 30 天） |
+| 推送 `v*` 标签（`git tag v26.01 && git push origin v26.01`） | 构建 → **GitHub Release**（长期 downloadable，正式版本推荐） |
+| 每周一 11:30（北京时间）定时 | 跟踪最新 snapshot 自动构建 → Artifacts |
+| Actions → Run workflow（手动） | 可通过输入框追加软件包（空格分隔） |
+
+每次构建的产物包含：
+
+- `openwrt-qualcommax-ipq60xx-jdcloud_re-ss-01-squashfs-sysupgrade.bin`（固件本体）
+- `image-manifest.txt`（包清单）、`sha256sums.txt`（校验值）、`version.txt`（构建时间/内核版本/提交号/触发方式）
+
+说明：runner 的 awk 是 mawk，工作流已自动跳过 ImageBuilder 的 GNU awk 前置检查（与本地构建同一技巧）；构建用的 ImageBuilder 每次从官方 snapshot 源现取，kmods 自动锁定当次内核哈希。
+
+## 11. NSS 硬件加速固件（社区构建，可选）
 
 NSS = 高通 NPU 网络加速（硬件 NAT/转发，高吞吐下 CPU 占用大幅降低）。三个**开源**的亚瑟（RE-SS-01）NSS 构建，任选其一：
 
