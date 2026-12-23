@@ -1,0 +1,40 @@
+name: Release Arthur Multi-WAN Firmware
+
+# 仅由 v* 标签触发：构建并发布 GitHub Release（含固件 bin）
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+# 并发控制：打新 tag 立即终止旧的进行中发布构建（与 main 构建通道互不干扰）
+concurrency:
+  group: release
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build firmware
+        id: fw
+        uses: ./.github/actions/build-arthur
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OUT_DIR: ${{ steps.fw.outputs.artifact_dir }}
+          ART_VERSION: ${{ steps.fw.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          gh release create "$GITHUB_REF_NAME" \
+            "$OUT_DIR"/*.bin "$OUT_DIR/image-manifest.txt" "$OUT_DIR/sha256sums.txt" "$OUT_DIR/version.txt" \
+            --title "亚瑟多WAN固件 $GITHUB_REF_NAME" \
+            --notes "OpenWrt snapshot 自动构建 | kernel: $ART_VERSION | built: $(date -u +%Y-%m-%dT%H:%M:%SZ) | 详情见资产中的 version.txt 与 sha256sums.txt"

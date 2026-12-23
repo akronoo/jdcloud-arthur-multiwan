@@ -142,21 +142,22 @@ make image PROFILE=jdcloud_re-ss-01 \
 
 ## 10. GitHub Actions 自动构建（CI）
 
-仓库内置工作流 `.github/workflows/build-firmware.yml`，用最新 OpenWrt snapshot 自动构建固件（配方与 §9 完全一致）：
+CI 拆分为两个工作流，构建逻辑收敛在共享 action `.github/actions/build-arthur`（配方与 §9 一致，改一处两边生效）：
 
-| 触发方式 | 结果 |
-|---|---|
-| push 到 `main` | 构建 → **Artifacts**（Actions 页面下载，保留 30 天） |
-| 推送 `v*` 标签（`git tag v26.01 && git push origin v26.01`） | 构建 → **GitHub Release**（长期 downloadable，正式版本推荐） |
-| 每周一 11:30（北京时间）定时 | 跟踪最新 snapshot 自动构建 → Artifacts |
-| Actions → Run workflow（手动） | 可通过输入框追加软件包（空格分隔） |
+| 工作流 | 触发 | 结果 |
+|---|---|---|
+| `build-firmware.yml` | push 到 `main` / 每周一 11:30（北京时间）定时 / 手动 Run workflow | 构建 → **Artifacts**（保留 30 天） |
+| `release-firmware.yml` | 推送 `v*` 标签（`git tag v1.1.0 && git push origin v1.1.0`） | 构建 → **GitHub Release**（长期保存，正式版本用） |
 
-每次构建的产物包含：
+**并发控制（有新推送即结束旧的）**：
 
-- `openwrt-qualcommax-ipq60xx-jdcloud_re-ss-01-squashfs-sysupgrade.bin`（固件本体）
-- `image-manifest.txt`（包清单）、`sha256sums.txt`（校验值）、`version.txt`（构建时间/内核版本/提交号/触发方式）
+- 构建通道：`main` 有新推送 → 立即终止进行中的旧构建（`concurrency: build-<分支>` + `cancel-in-progress: true`）
+- 发布通道：打新 tag → 立即终止进行中的旧发布构建（`concurrency: release`）
+- 两通道相互独立：push main 不会误杀进行中的 Release 构建，反之亦然
 
-说明：runner 的 awk 是 mawk，工作流已自动跳过 ImageBuilder 的 GNU awk 前置检查（与本地构建同一技巧）；构建用的 ImageBuilder 每次从官方 snapshot 源现取，kmods 自动锁定当次内核哈希。
+手动触发支持"追加软件包"输入（空格分隔）。每次构建产物：`…sysupgrade.bin`（固件本体）、`image-manifest.txt`（包清单）、`sha256sums.txt`（校验值）、`version.txt`（构建时间/内核版本/提交号/触发方式）。
+
+说明：runner 的 awk 是 mawk，action 已自动跳过 ImageBuilder 的 GNU awk 前置检查；ImageBuilder 每次从官方 snapshot 源现取，kmods 自动锁定当次内核哈希；actions 均为 node24 运行时（v7），无 Node.js 20 弃用警告。
 
 ## 11. NSS 硬件加速固件（社区构建，可选）
 

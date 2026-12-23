@@ -1,0 +1,82 @@
+name: Build Arthur Multi-WAN Firmware
+description: 下载 OpenWrt snapshot ImageBuilder 并构建 jdcloud_re-ss-01 多WAN固件（build/release 工作流共用）
+
+inputs:
+  extra_packages:
+    description: '追加软件包（空格分隔，可选）'
+    required: false
+    default: ''
+
+outputs:
+  artifact_dir:
+    description: '产物目录（bin/manifest/sha256sums/version.txt）'
+    value: ${{ steps.collect.outputs.out_dir }}
+  version:
+    description: '版本串（日期-内核）'
+    value: ${{ steps.collect.outputs.art_version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Download OpenWrt ImageBuilder
+      shell: bash
+      run: |
+        set -euo pipefail
+        IB_BASE="https://downloads.openwrt.org/snapshots/targets/qualcommax/ipq60xx"
+        IB_FILE="openwrt-imagebuilder-qualcommax-ipq60xx.Linux-x86_64.tar.zst"
+        curl -fL --retry 3 -o "$RUNNER_TEMP/ib.tar.zst" "$IB_BASE/$IB_FILE"
+        mkdir -p "$RUNNER_TEMP/ib"
+        tar --zstd -xf "$RUNNER_TEMP/ib.tar.zst" -C "$RUNNER_TEMP/ib"
+        IB_DIR=$(find "$RUNNER_TEMP/ib" -maxdepth 1 -type d -name 'openwrt-imagebuilder-*' | head -1)
+        [ -n "$IB_DIR" ] || { echo "ImageBuilder 解压失败"; exit 1; }
+        echo "IB_DIR=$IB_DIR" >> "$GITHUB_ENV"
+        echo "IB_BASE=$IB_BASE" >> "$GITHUB_ENV"
+        echo "IB_FILE=$IB_FILE" >> "$GITHUB_ENV"
+
+    - name: Build firmware image
+      shell: bash
+      env:
+        EXTRA: ${{ inputs.extra_packages }}
+      run: |
+        set -euo pipefail
+        cd "$IB_DIR"
+        # runner 默认 awk 是 mawk，ImageBuilder 前置检查要求 GNU awk——跳过检查（本地已验证可行）
+        touch staging_dir/host/.prereq-build
+        PKGS="mwan3 curl luci luci-i18n-base-zh-cn nlbwmon luci-app-nlbwmon luci-app-statistics"
+        if [ -n "$EXTRA" ]; then PKGS="$PKGS $EXTRA"; fi
+        echo ">> PROFILE=jdcloud_re-ss-01"
+        echo ">> PACKAGES=$PKGS"
+        FORCE=1 make image PROFILE="jdcloud_re-ss-01" PACKAGES="$PKGS"
+
+    - name: Collect artifacts and version info
+      id: collect
+      shell: bash
+      env:
+        EXTRA: ${{ inputs.extra_packages }}
+      run: |
+        set -euo pipefail
+        cd "$IB_DIR"
+        OUT="$RUNNER_TEMP/out"
+        mkdir -p "$OUT"
+        BIN=$(ls bin/targets/qualcommax/ipq60xx/*jdcloud_re-ss-01-squashfs-sysupgrade.bin | head -1)
+        MAN=$(ls bin/targets/qualcommax/ipq60xx/*jdcloud_re-ss-01.manifest | head -1)
+        cp "$BIN" "$OUT/"
+        cp "$MAN" "$OUT/image-manifest.txt"
+        ( cd "$OUT" && sha256sum ./*.bin > sha256sums.txt )
+        DATE=$(date -u +%Y%m%d)
+        KERNEL=$(awk '/^kernel /{print $3; exit}' "$OUT/image-manifest.txt")
+        KERNEL_SAFE=$(echo "$KERNEL" | sed 's/[^A-Za-z0-9._-]/-/g')
+        {
+          echo "build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "kernel=$KERNEL"
+          echo "profile=jdcloud_re-ss-01"
+          echo "packages=mwan3 curl luci luci-i18n-base-zh-cn nlbwmon luci-app-nlbwmon luci-app-statistics $EXTRA"
+          echo "image_builder=$IB_BASE/$IB_FILE"
+          echo "source_commit=$GITHUB_SHA"
+          echo "trigger=$GITHUB_EVENT_NAME"
+          echo "run_number=$GITHUB_RUN_NUMBER"
+        } > "$OUT/version.txt"
+        echo "out_dir=$OUT" >> "$GITHUB_OUTPUT"
+        echo "art_version=$DATE-$KERNEL_SAFE" >> "$GITHUB_OUTPUT"
+        echo "=== 产物清单 ==="
+        ls -lh "$OUT"

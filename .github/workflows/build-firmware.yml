@@ -1,9 +1,9 @@
 name: Build Arthur Multi-WAN Firmware
 
+# 仅构建，不发 Release（发布走 release-firmware.yml）
 on:
   push:
     branches: [main]
-    tags: ['v*']
   schedule:
     - cron: '30 3 * * 1'   # 每周一 03:30 UTC（北京时间 11:30），跟踪最新 OpenWrt snapshot
   workflow_dispatch:
@@ -16,16 +16,10 @@ on:
 permissions:
   contents: write
 
+# 并发控制：同一分支的新推送立即终止旧的进行中构建（release 通道独立，互不影响）
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
-
-env:
-  PROFILE: jdcloud_re-ss-01
-  PACKAGES: >-
-    mwan3 curl luci luci-i18n-base-zh-cn
-    nlbwmon luci-app-nlbwmon luci-app-statistics
-  IB_BASE: https://downloads.openwrt.org/snapshots/targets/qualcommax/ipq60xx
 
 jobs:
   build:
@@ -35,77 +29,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Download OpenWrt ImageBuilder
-        run: |
-          set -euo pipefail
-          curl -fL --retry 3 -o "$RUNNER_TEMP/ib.tar.zst" \
-            "$IB_BASE/openwrt-imagebuilder-qualcommax-ipq60xx.Linux-x86_64.tar.zst"
-          mkdir -p "$RUNNER_TEMP/ib"
-          tar --zstd -xf "$RUNNER_TEMP/ib.tar.zst" -C "$RUNNER_TEMP/ib"
-          IB_DIR=$(find "$RUNNER_TEMP/ib" -maxdepth 1 -type d -name 'openwrt-imagebuilder-*' | head -1)
-          [ -n "$IB_DIR" ] || { echo "ImageBuilder 解压失败"; exit 1; }
-          echo "IB_DIR=$IB_DIR" >> "$GITHUB_ENV"
-          echo "IB_FILE=openwrt-imagebuilder-qualcommax-ipq60xx.Linux-x86_64.tar.zst" >> "$GITHUB_ENV"
-
-      - name: Build firmware image
-        run: |
-          set -euo pipefail
-          cd "$IB_DIR"
-          # runner 默认 awk 是 mawk，ImageBuilder 前置检查要求 GNU awk——跳过检查（本地已验证可行）
-          touch staging_dir/host/.prereq-build
-          EXTRA="${{ inputs.extra_packages }}"
-          PKGS="$PACKAGES"
-          if [ -n "$EXTRA" ]; then PKGS="$PKGS $EXTRA"; fi
-          echo ">> PROFILE=$PROFILE"
-          echo ">> PACKAGES=$PKGS"
-          FORCE=1 make image PROFILE="$PROFILE" PACKAGES="$PKGS"
-
-      - name: Collect artifacts and version info
-        run: |
-          set -euo pipefail
-          cd "$IB_DIR"
-          OUT="$RUNNER_TEMP/out"
-          mkdir -p "$OUT"
-          BIN=$(ls bin/targets/qualcommax/ipq60xx/*jdcloud_re-ss-01-squashfs-sysupgrade.bin | head -1)
-          MAN=$(ls bin/targets/qualcommax/ipq60xx/*jdcloud_re-ss-01.manifest | head -1)
-          cp "$BIN" "$OUT/"
-          cp "$MAN" "$OUT/image-manifest.txt"
-          ( cd "$OUT" && sha256sum ./*.bin > sha256sums.txt )
-          DATE=$(date -u +%Y%m%d)
-          KERNEL=$(awk '/^kernel /{print $3; exit}' "$OUT/image-manifest.txt")
-          KERNEL_SAFE=$(echo "$KERNEL" | sed 's/[^A-Za-z0-9._-]/-/g')
-          {
-            echo "build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            echo "kernel=$KERNEL"
-            echo "profile=$PROFILE"
-            echo "packages=$PACKAGES ${{ inputs.extra_packages }}"
-            echo "image_builder=$IB_BASE/$IB_FILE"
-            echo "source_commit=$GITHUB_SHA"
-            echo "trigger=$GITHUB_EVENT_NAME"
-            echo "run_number=$GITHUB_RUN_NUMBER"
-          } > "$OUT/version.txt"
-          echo "OUT=$OUT" >> "$GITHUB_ENV"
-          echo "ART_VERSION=$DATE-$KERNEL_SAFE" >> "$GITHUB_ENV"
-          echo "=== 产物清单 ==="
-          ls -lh "$OUT"
+      - name: Build firmware
+        id: fw
+        uses: ./.github/actions/build-arthur
+        with:
+          extra_packages: ${{ inputs.extra_packages }}
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
-          name: arthur-multiwan-${{ env.ART_VERSION }}-run${{ github.run_number }}
-          path: ${{ env.OUT }}/
+          name: arthur-multiwan-${{ steps.fw.outputs.version }}-run${{ github.run_number }}
+          path: ${{ steps.fw.outputs.artifact_dir }}/
           retention-days: 30
           if-no-files-found: error
-
-      - name: Create GitHub Release (v* tags)
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          cd "$GITHUB_WORKSPACE"
-          gh release create "$GITHUB_REF_NAME" \
-            "$OUT"/*.bin "$OUT/image-manifest.txt" "$OUT/sha256sums.txt" "$OUT/version.txt" \
-            --title "亚瑟多WAN固件 $GITHUB_REF_NAME" \
-            --notes "OpenWrt snapshot 自动构建 | kernel: $ART_VERSION | built: $(date -u +%Y-%m-%dT%H:%M:%SZ) | 详情见资产中的 version.txt 与 sha256sums.txt"
