@@ -33,7 +33,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download OpenWrt ImageBuilder
         run: |
@@ -90,7 +90,7 @@ jobs:
           ls -lh "$OUT"
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: arthur-multiwan-${{ env.ART_VERSION }}-run${{ github.run_number }}
           path: ${{ env.OUT }}/
