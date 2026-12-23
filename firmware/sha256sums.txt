@@ -1,0 +1,1 @@
+a75691705617b11af32c251de547eafc822ed12f3ab6ed47db7306dfd8565074  openwrt-qualcommax-ipq60xx-jdcloud_re-ss-01-squashfs-sysupgrade.bin
